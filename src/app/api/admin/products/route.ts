@@ -51,7 +51,10 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Title is required" }, { status: 400 });
   }
 
-  if (!body.price || body.price <= 0) {
+  const status = body.status === "draft" ? "draft" : "published";
+
+  // Drafts only need a title; publishing requires a valid price.
+  if (status === "published" && (!body.price || body.price <= 0)) {
     return NextResponse.json({ error: "Valid price is required" }, { status: 400 });
   }
 
@@ -70,6 +73,8 @@ export async function POST(request: NextRequest) {
   const saved = await saveProductToDb({
     ...body,
     handle,
+    status,
+    price: Number(body.price) > 0 ? Number(body.price) : 0,
     currency: body.currency || "AUD",
     images: body.images?.length ? body.images : body.image ? [body.image] : [],
     image: body.image || body.images?.[0] || "",

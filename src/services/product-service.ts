@@ -185,7 +185,8 @@ async function fetchAllProducts(): Promise<Product[]> {
     try {
       const products = await getAllProductsFromDb();
       if (products.length > 0) {
-        return products.map(withCeyloeVideo);
+        // Drafts never reach customers. Don't fall back to mock/Shopify when only drafts exist.
+        return products.filter((p) => p.status !== "draft").map(withCeyloeVideo);
       }
     } catch (err) {
       console.warn(
@@ -238,7 +239,10 @@ export async function getProductByHandle(handle: string): Promise<Product | null
   if (isMongoConfigured()) {
     try {
       const product = await getProductByHandleFromDb(handle);
-      if (product) return withCeyloeVideo(product);
+      if (product) {
+        // A draft must stay hidden, even if a mock/Shopify product shares the handle.
+        return product.status === "draft" ? null : withCeyloeVideo(product);
+      }
     } catch (err) {
       console.warn(
         "[product-service] MongoDB unavailable for handle lookup, falling back:",

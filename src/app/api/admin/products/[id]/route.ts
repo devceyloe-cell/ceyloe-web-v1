@@ -72,6 +72,13 @@ export async function PUT(request: NextRequest, context: RouteContext) {
     return NextResponse.json({ error: "Handle already exists" }, { status: 400 });
   }
 
+  const status = body.status === "draft" ? "draft" : "published";
+
+  // Drafts only need a title; publishing requires a valid price.
+  if (status === "published" && (!body.price || body.price <= 0)) {
+    return NextResponse.json({ error: "Valid price is required to publish" }, { status: 400 });
+  }
+
   const availability = normalizeAvailability(body.availability, body.inStock ?? true);
   const rawCompare = (body as Product & { compareAtPrice?: number | null }).compareAtPrice;
   const compareAtPrice =
@@ -83,6 +90,8 @@ export async function PUT(request: NextRequest, context: RouteContext) {
     ...body,
     id,
     handle,
+    status,
+    price: Number(body.price) > 0 ? Number(body.price) : 0,
     currency: body.currency || "AUD",
     images: body.images?.length ? body.images : body.image ? [body.image] : [],
     image: body.image || body.images?.[0] || "",

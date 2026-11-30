@@ -15,6 +15,9 @@ export interface GemstoneSpec {
 /** Storefront availability — drives Sold out / Hold banners and purchase buttons. */
 export type ProductAvailability = "available" | "sold_out" | "hold";
 
+/** Draft products are saved in admin but hidden from the storefront. Missing = published. */
+export type ProductStatus = "draft" | "published";
+
 export interface Product {
   id: string;
   handle: string;
@@ -50,6 +53,8 @@ export interface Product {
   certificationUrl?: string;
   /** Prefer this over inStock. Legacy products may only have inStock. */
   availability?: ProductAvailability;
+  /** `draft` hides the product from customers. Undefined is treated as published. */
+  status?: ProductStatus;
   /** Kept in sync with availability === "available" for older code paths. */
   inStock: boolean;
 }

@@ -37,6 +37,7 @@ interface ProductsDashboardProps {
 }
 
 type StockFilter = "all" | ProductAvailability;
+type StatusFilter = "all" | "published" | "draft";
 type SortKey = "catalog" | "updated" | "newest" | "title" | "price-asc" | "price-desc";
 
 function productImage(product: Product) {
@@ -94,7 +95,14 @@ function SortableReorderRow({ product }: { product: Product }) {
         )}
       </div>
       <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-medium">{product.title}</p>
+        <p className="flex items-center gap-2 truncate text-sm font-medium">
+          <span className="truncate">{product.title}</span>
+          {product.status === "draft" ? (
+            <span className="shrink-0 rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-amber-600">
+              Draft
+            </span>
+          ) : null}
+        </p>
         <p className="truncate text-[11px] uppercase tracking-wider text-muted">
           {product.category}
           {product.subcategory ? ` · ${product.subcategory}` : null}
@@ -116,6 +124,7 @@ export function ProductsDashboard({ products, mongoConfigured }: ProductsDashboa
   const [subcategory, setSubcategory] = useState("all");
   const [color, setColor] = useState("all");
   const [stock, setStock] = useState<StockFilter>("all");
+  const [status, setStatus] = useState<StatusFilter>("all");
   const [sort, setSort] = useState<SortKey>("catalog");
   const [reorderMode, setReorderMode] = useState(false);
   const [orderedProducts, setOrderedProducts] = useState<Product[]>([]);
@@ -238,6 +247,8 @@ export function ProductsDashboard({ products, mongoConfigured }: ProductsDashboa
       }
       if (color !== "all" && (p.specs?.color?.trim() || "") !== color) return false;
       if (stock !== "all" && getProductAvailability(p) !== stock) return false;
+      if (status === "draft" && p.status !== "draft") return false;
+      if (status === "published" && p.status === "draft") return false;
       if (!q) return true;
       const productColor = p.specs?.color?.toLowerCase() ?? "";
       const productSub = p.subcategory?.toLowerCase() ?? "";
@@ -281,8 +292,9 @@ export function ProductsDashboard({ products, mongoConfigured }: ProductsDashboa
     });
 
     return list;
-  }, [products, query, category, subcategory, color, stock, sort]);
+  }, [products, query, category, subcategory, color, stock, status, sort]);
 
+  const draftCount = products.filter((p) => p.status === "draft").length;
   const availableCount = products.filter(
     (p) => getProductAvailability(p) === "available",
   ).length;
@@ -304,7 +316,7 @@ export function ProductsDashboard({ products, mongoConfigured }: ProductsDashboa
               {products.length > 0 ? (
                 <span className="ml-2 rounded-full bg-gold/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-gold">
                   {products.length} total · {availableCount} available · {soldOutCount} sold
-                  out · {holdCount} hold
+                  out · {holdCount} hold · {draftCount} draft
                 </span>
               ) : null}
             </p>
@@ -468,6 +480,16 @@ export function ProductsDashboard({ products, mongoConfigured }: ProductsDashboa
                   <option value="hold">Hold</option>
                 </select>
                 <select
+                  value={status}
+                  onChange={(e) => setStatus(e.target.value as StatusFilter)}
+                  className="rounded-md border border-border bg-background px-3 py-2.5 text-sm outline-none ring-gold/40 focus:ring-2"
+                  aria-label="Filter by status"
+                >
+                  <option value="all">All statuses</option>
+                  <option value="published">Published</option>
+                  <option value="draft">Draft</option>
+                </select>
+                <select
                   value={sort}
                   onChange={(e) => setSort(e.target.value as SortKey)}
                   className="rounded-md border border-border bg-background px-3 py-2.5 text-sm outline-none ring-gold/40 focus:ring-2"
@@ -499,6 +521,7 @@ export function ProductsDashboard({ products, mongoConfigured }: ProductsDashboa
                     setSubcategory("all");
                     setColor("all");
                     setStock("all");
+                    setStatus("all");
                   }}
                 >
                   Clear filters
@@ -536,7 +559,13 @@ export function ProductsDashboard({ products, mongoConfigured }: ProductsDashboa
 
                         <ProductStatusBanner product={product} />
                         <div className="pointer-events-none absolute left-2 top-12 z-10 flex flex-wrap gap-1.5">
-                          {getProductAvailability(product) === "available" ? (
+                          {product.status === "draft" ? (
+                            <span className="rounded-full bg-amber-500/90 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-white backdrop-blur">
+                              Draft
+                            </span>
+                          ) : null}
+                          {product.status !== "draft" &&
+                          getProductAvailability(product) === "available" ? (
                             <span className="rounded-full bg-emerald-600/90 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-white backdrop-blur">
                               {availabilityLabel("available")}
                             </span>
@@ -556,15 +585,17 @@ export function ProductsDashboard({ products, mongoConfigured }: ProductsDashboa
                             <Pencil className="h-3.5 w-3.5" />
                             Edit
                           </Link>
-                          <a
-                            href={`/products/${product.handle}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center justify-center gap-1.5 rounded-md bg-white/15 px-3 py-2 text-xs font-medium text-white backdrop-blur hover:bg-white/25"
-                          >
-                            <Eye className="h-3.5 w-3.5" />
-                            View
-                          </a>
+                          {product.status === "draft" ? null : (
+                            <a
+                              href={`/products/${product.handle}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center justify-center gap-1.5 rounded-md bg-white/15 px-3 py-2 text-xs font-medium text-white backdrop-blur hover:bg-white/25"
+                            >
+                              <Eye className="h-3.5 w-3.5" />
+                              View
+                            </a>
+                          )}
                         </div>
                       </div>
 

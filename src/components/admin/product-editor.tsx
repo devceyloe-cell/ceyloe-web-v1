@@ -26,7 +26,7 @@ import {
   getSubcategoriesForCategory,
   isValidSubcategory,
 } from "@/config/product-subcategories";
-import type { Product, ProductAvailability } from "@/types";
+import type { Product, ProductAvailability, ProductStatus } from "@/types";
 import {
   PRODUCT_AVAILABILITY_OPTIONS,
   getProductAvailability,
@@ -95,6 +95,7 @@ export function ProductEditor({ initial }: ProductEditorProps) {
     return withSyncedAvailability(initial, getProductAvailability(initial));
   });
   const [saving, setSaving] = useState(false);
+  const [savingAs, setSavingAs] = useState<ProductStatus | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadingVideo, setUploadingVideo] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -262,13 +263,15 @@ export function ProductEditor({ initial }: ProductEditorProps) {
     }
   }
 
-  async function handleSave() {
+  async function handleSave(status: ProductStatus) {
     setSaving(true);
+    setSavingAs(status);
     setError("");
 
     const images = gallery;
     const payload = {
       ...product,
+      status,
       handle: slugify(product.handle || product.title),
       images,
       image: product.image || images[0] || "",
@@ -290,6 +293,7 @@ export function ProductEditor({ initial }: ProductEditorProps) {
     }
 
     setSaving(false);
+    setSavingAs(null);
   }
 
   async function handleDelete() {
@@ -309,6 +313,37 @@ export function ProductEditor({ initial }: ProductEditorProps) {
     "w-full rounded-md border border-border bg-background px-3 py-2.5 text-sm outline-none ring-gold/30 transition focus:border-gold focus:ring-2";
   const labelClass = "mb-1.5 block text-[11px] font-medium uppercase tracking-[0.16em] text-muted";
 
+  const isDraft = product.status === "draft";
+  const isPublished = !isNew && !isDraft;
+  const draftButtonLabel = isPublished ? "Unpublish" : "Save draft";
+  const primaryButtonLabel = isPublished ? "Save" : "Publish";
+
+  function renderSaveButtons(primaryLabel: string) {
+    return (
+      <>
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          onClick={() => handleSave("draft")}
+          disabled={saving}
+        >
+          {saving && savingAs === "draft" ? "Saving…" : draftButtonLabel}
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          onClick={() => handleSave("published")}
+          disabled={saving}
+          className="inline-flex items-center gap-1.5"
+        >
+          <Save className="h-3.5 w-3.5" />
+          {saving && savingAs === "published" ? "Saving…" : primaryLabel}
+        </Button>
+      </>
+    );
+  }
+
   return (
     <>
       <AdminHeader title={isNew ? "New product" : "Edit product"} />
@@ -325,17 +360,28 @@ export function ProductEditor({ initial }: ProductEditorProps) {
             </Link>
             <span className="hidden h-4 w-px bg-border sm:block" aria-hidden />
             <div className="min-w-0">
-              <p className="truncate font-medium text-foreground">
-                {product.title || (isNew ? "New product" : "Untitled")}
+              <p className="flex items-center gap-2 truncate font-medium text-foreground">
+                <span className="truncate">
+                  {product.title || (isNew ? "New product" : "Untitled")}
+                </span>
+                {isDraft ? (
+                  <span className="shrink-0 rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-amber-600">
+                    Draft
+                  </span>
+                ) : null}
               </p>
               <p className="truncate text-xs text-muted">
-                {product.handle ? `/products/${product.handle}` : "Set a title to generate the URL"}
+                {isDraft
+                  ? "Draft: not visible to customers"
+                  : product.handle
+                    ? `/products/${product.handle}`
+                    : "Set a title to generate the URL"}
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {!isNew && product.handle ? (
+            {!isNew && !isDraft && product.handle ? (
               <a
                 href={`/products/${product.handle}`}
                 target="_blank"
@@ -354,16 +400,7 @@ export function ProductEditor({ initial }: ProductEditorProps) {
             >
               Cancel
             </Button>
-            <Button
-              type="button"
-              size="sm"
-              onClick={handleSave}
-              disabled={saving}
-              className="inline-flex items-center gap-1.5"
-            >
-              <Save className="h-3.5 w-3.5" />
-              {saving ? "Saving…" : "Save"}
-            </Button>
+            {renderSaveButtons(primaryButtonLabel)}
           </div>
         </div>
       </div>
@@ -866,6 +903,14 @@ export function ProductEditor({ initial }: ProductEditorProps) {
               </div>
             </section>
 
+            <p className="text-xs text-muted">
+              {isDraft
+                ? "This product is a draft and is hidden from customers. Publish it to show it on the storefront."
+                : isNew
+                  ? "Use Save draft to keep work in progress. Drafts are hidden from customers and only need a title."
+                  : "Unpublish to hide this product from customers without deleting it."}
+            </p>
+
             {error ? <p className="text-sm text-red-500">{error}</p> : null}
 
             {!isNew ? (
@@ -912,16 +957,7 @@ export function ProductEditor({ initial }: ProductEditorProps) {
             >
               Cancel
             </Button>
-            <Button
-              type="button"
-              size="sm"
-              onClick={handleSave}
-              disabled={saving}
-              className="inline-flex items-center gap-1.5"
-            >
-              <Save className="h-3.5 w-3.5" />
-              {saving ? "Saving…" : "Save product"}
-            </Button>
+            {renderSaveButtons(isPublished ? "Save product" : "Publish product")}
           </div>
         </div>
       </div>

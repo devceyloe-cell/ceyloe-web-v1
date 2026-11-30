@@ -32,14 +32,24 @@ function slugify(text: string) {
     .replace(/[^a-z0-9-]/g, "");
 }
 
-export async function getAllProductsFromDb(): Promise<Product[]> {
+export interface ProductQueryOptions {
+  /** Exclude drafts (storefront). Admin callers omit this to see everything. */
+  publishedOnly?: boolean;
+}
+
+/** Legacy docs have no `status`, so "not draft" means published. */
+const PUBLISHED_FILTER = { status: { $ne: "draft" as const } };
+
+export async function getAllProductsFromDb(
+  options: ProductQueryOptions = {},
+): Promise<Product[]> {
   const db = await getDb();
   if (!db) return [];
 
   try {
     const docs = await db
       .collection<StoredProduct>(COLLECTION)
-      .find({})
+      .find(options.publishedOnly ? PUBLISHED_FILTER : {})
       .sort({ catalogSortOrder: 1, updatedAt: -1, createdAt: -1 })
       .toArray();
 
@@ -61,12 +71,17 @@ export async function getProductByIdFromDb(id: string): Promise<Product | null> 
   }
 }
 
-export async function getProductByHandleFromDb(handle: string): Promise<Product | null> {
+export async function getProductByHandleFromDb(
+  handle: string,
+  options: ProductQueryOptions = {},
+): Promise<Product | null> {
   const db = await getDb();
   if (!db) return null;
 
   try {
-    const doc = await db.collection<StoredProduct>(COLLECTION).findOne({ handle });
+    const doc = await db
+      .collection<StoredProduct>(COLLECTION)
+      .findOne(options.publishedOnly ? { handle, ...PUBLISHED_FILTER } : { handle });
     return doc ? toProduct(doc as StoredProductDoc) : null;
   } catch {
     return null;
@@ -126,6 +141,7 @@ export async function saveProductToDb(product: Product): Promise<Product> {
     updatedAt: now,
     availability,
     inStock: availability === "available",
+    status: product.status === "draft" ? "draft" : "published",
     subcategory,
     sku,
     compareAtPrice: compareAt,

@@ -52,7 +52,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
   let productEntries: MetadataRoute.Sitemap = [];
   try {
-    const products = await getAllProductsFromDb();
+    const products = await getAllProductsFromDb({ publishedOnly: true });
     productEntries = products
       .filter((p) => p.handle)
       .map((p) => ({
