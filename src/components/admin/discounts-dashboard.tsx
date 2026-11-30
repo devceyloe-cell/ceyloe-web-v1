@@ -16,6 +16,8 @@ import {
 } from "lucide-react";
 import { AdminHeader } from "@/components/admin/admin-header";
 import { Button } from "@/components/ui/button";
+import { PRODUCT_CATEGORIES } from "@/config/product-categories";
+import { getSubcategoriesForCategory } from "@/config/product-subcategories";
 import { isOnSale, roundMoney } from "@/lib/pricing";
 import type { Coupon, CouponType } from "@/types/coupon";
 import type { Product } from "@/types";
@@ -127,6 +129,56 @@ export function DiscountsDashboard({
   const [saleValue, setSaleValue] = useState("");
   const [productQuery, setProductQuery] = useState("");
   const [onSaleQuery, setOnSaleQuery] = useState("");
+
+  const [bulkCategory, setBulkCategory] = useState<string>(PRODUCT_CATEGORIES[0].value);
+  const [bulkSubcategory, setBulkSubcategory] = useState("");
+  const [bulkMode, setBulkMode] = useState<"percent" | "amount">("percent");
+  const [bulkValue, setBulkValue] = useState("");
+
+  const bulkSubcategoryOptions = useMemo(
+    () => getSubcategoriesForCategory(bulkCategory),
+    [bulkCategory],
+  );
+
+  const bulkScopeLabel = useMemo(() => {
+    const cat = PRODUCT_CATEGORIES.find((c) => c.value === bulkCategory)?.label ?? bulkCategory;
+    const sub = bulkSubcategoryOptions.find((o) => o.value === bulkSubcategory)?.label;
+    return sub ? `${cat} › ${sub}` : cat;
+  }, [bulkCategory, bulkSubcategory, bulkSubcategoryOptions]);
+
+  const bulkPreview = useMemo(() => {
+    const matching = products.filter(
+      (p) =>
+        p.category === bulkCategory &&
+        (!bulkSubcategory || (p.subcategory?.trim().toLowerCase() || "") === bulkSubcategory),
+    );
+    const onSaleCount = matching.filter((p) => isOnSale(p)).length;
+    const raw = Number(bulkValue);
+    const valid =
+      Number.isFinite(raw) && raw > 0 && (bulkMode === "amount" || raw < 100);
+
+    let willUpdate = 0;
+    let sample: { title: string; list: number; sell: number } | null = null;
+    if (valid) {
+      for (const p of matching) {
+        const list = isOnSale(p) ? Number(p.compareAtPrice) : p.price;
+        if (!Number.isFinite(list) || list <= 0) continue;
+        const sell =
+          bulkMode === "percent" ? roundMoney(list * (1 - raw / 100)) : roundMoney(list - raw);
+        if (!(sell > 0) || sell >= list) continue;
+        willUpdate += 1;
+        if (!sample) sample = { title: p.title, list, sell };
+      }
+    }
+    return {
+      matched: matching.length,
+      onSaleCount,
+      valid,
+      willUpdate,
+      skipped: matching.length - willUpdate,
+      sample,
+    };
+  }, [products, bulkCategory, bulkSubcategory, bulkMode, bulkValue]);
 
   const onSale = useMemo(
     () => products.filter((p) => isOnSale(p)).sort((a, b) => a.title.localeCompare(b.title)),
@@ -338,6 +390,77 @@ export function DiscountsDashboard({
     }
   }
 
+  async function runBulkSale(action: "apply" | "clear") {
+    setError("");
+
+    if (action === "apply") {
+      if (!bulkPreview.valid) {
+        setError(
+          bulkMode === "percent"
+            ? "Enter a percent between 1 and 99"
+            : "Enter an amount greater than zero",
+        );
+        return;
+      }
+      if (bulkPreview.willUpdate === 0) {
+        setError("No products in this selection can take that discount");
+        return;
+      }
+      const discountText =
+        bulkMode === "percent" ? `${bulkValue}% off` : `${money(Number(bulkValue))} AUD off`;
+      if (
+        !confirm(
+          `Put ${bulkPreview.willUpdate} product(s) in ${bulkScopeLabel} on sale (${discountText})?`,
+        )
+      ) {
+        return;
+      }
+    } else {
+      if (bulkPreview.onSaleCount === 0) {
+        setError("No products in this selection are on sale");
+        return;
+      }
+      if (!confirm(`Remove the sale from ${bulkPreview.onSaleCount} product(s) in ${bulkScopeLabel}?`)) {
+        return;
+      }
+    }
+
+    setSaving(true);
+    try {
+      const res = await fetch("/api/admin/products/bulk-sale", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action,
+          category: bulkCategory,
+          subcategory: bulkSubcategory || undefined,
+          mode: bulkMode,
+          value: Number(bulkValue),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || "Bulk sale failed");
+        return;
+      }
+      const changed = data.products as Product[];
+      const byId = new Map(changed.map((p) => [p.id, p]));
+      setProducts((prev) => prev.map((p) => byId.get(p.id) ?? p));
+      if (action === "apply") setBulkValue("");
+      flash(
+        action === "apply"
+          ? `Sale applied to ${data.updated} product(s) in ${bulkScopeLabel}${
+              data.skipped ? ` (${data.skipped} skipped)` : ""
+            }`
+          : `Sale cleared on ${data.updated} product(s) in ${bulkScopeLabel}`,
+      );
+    } catch {
+      setError("Bulk sale failed");
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function clearSale(product: Product) {
     const restore = product.compareAtPrice ?? product.price;
     const ok = await patchProductSale(product, {
@@ -374,8 +497,8 @@ export function DiscountsDashboard({
               Discounts
             </h1>
             <p className="mt-1 max-w-xl text-sm text-muted">
-              Put gemstones on sale for the catalog, or create coupon codes customers enter at
-              checkout.
+              Put gemstones on sale one at a time or a whole category at once, or create coupon
+              codes customers enter at checkout.
             </p>
           </div>
           {tab === "coupons" ? (
@@ -471,6 +594,7 @@ export function DiscountsDashboard({
 
         {tab === "sales" ? (
           <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
+            <div className="space-y-6">
             <section className="rounded-lg border border-border bg-surface p-4 sm:p-5">
               <h2 className="font-manrope text-sm font-semibold text-foreground">Put a gem on sale</h2>
               <p className="mt-1 text-xs leading-relaxed text-muted">
@@ -566,6 +690,132 @@ export function DiscountsDashboard({
                 </Button>
               </div>
             </section>
+
+            <section className="rounded-lg border border-border bg-surface p-4 sm:p-5">
+              <h2 className="font-manrope text-sm font-semibold text-foreground">
+                Sale by category
+              </h2>
+              <p className="mt-1 text-xs leading-relaxed text-muted">
+                Put every product in a category on sale at once, or narrow it to one subcategory.
+                Drafts and sold-out products are included.
+              </p>
+
+              <div className="mt-4 space-y-3">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="block">
+                    <span className="mb-1.5 block text-xs font-medium text-muted">Category</span>
+                    <select
+                      value={bulkCategory}
+                      onChange={(e) => {
+                        setBulkCategory(e.target.value);
+                        setBulkSubcategory("");
+                      }}
+                      className="w-full rounded-md border border-border bg-background px-3 py-2.5 text-sm"
+                    >
+                      {PRODUCT_CATEGORIES.map((c) => (
+                        <option key={c.value} value={c.value}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="block">
+                    <span className="mb-1.5 block text-xs font-medium text-muted">
+                      Subcategory
+                    </span>
+                    <select
+                      value={bulkSubcategory}
+                      onChange={(e) => setBulkSubcategory(e.target.value)}
+                      disabled={bulkSubcategoryOptions.length === 0}
+                      className="w-full rounded-md border border-border bg-background px-3 py-2.5 text-sm disabled:opacity-60"
+                    >
+                      <option value="">All subcategories</option>
+                      {bulkSubcategoryOptions.map((o) => (
+                        <option key={o.value} value={o.value}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="block">
+                    <span className="mb-1.5 block text-xs font-medium text-muted">
+                      Discount type
+                    </span>
+                    <select
+                      value={bulkMode}
+                      onChange={(e) => setBulkMode(e.target.value as "percent" | "amount")}
+                      className="w-full rounded-md border border-border bg-background px-3 py-2.5 text-sm"
+                    >
+                      <option value="percent">Percent off</option>
+                      <option value="amount">Amount off each (AUD)</option>
+                    </select>
+                  </label>
+                  <label className="block">
+                    <span className="mb-1.5 block text-xs font-medium text-muted">
+                      {bulkMode === "percent" ? "Percent" : "Amount"}
+                    </span>
+                    <input
+                      type="number"
+                      min={0}
+                      step={bulkMode === "percent" ? 1 : 0.01}
+                      value={bulkValue}
+                      onChange={(e) => setBulkValue(e.target.value)}
+                      placeholder={bulkMode === "percent" ? "e.g. 15" : "e.g. 100"}
+                      className="w-full rounded-md border border-border bg-background px-3 py-2.5 text-sm outline-none focus:border-foreground/30"
+                    />
+                  </label>
+                </div>
+
+                <div className="rounded-md border border-dashed border-border bg-background px-3 py-2.5 text-sm">
+                  <p className="text-xs text-muted">{bulkScopeLabel}</p>
+                  <p className="mt-1 text-xs text-muted">
+                    {bulkPreview.matched} product(s) match · {bulkPreview.onSaleCount} already on
+                    sale
+                  </p>
+                  {bulkPreview.valid ? (
+                    <p className="mt-1">
+                      <span className="font-medium text-foreground">
+                        {bulkPreview.willUpdate} will go on sale
+                      </span>
+                      {bulkPreview.skipped > 0 ? (
+                        <span className="text-muted"> · {bulkPreview.skipped} skipped</span>
+                      ) : null}
+                      {bulkPreview.sample ? (
+                        <span className="mt-0.5 block text-xs text-muted">
+                          e.g. {bulkPreview.sample.title}:{" "}
+                          <span className="line-through">{money(bulkPreview.sample.list)}</span> →{" "}
+                          <span className="text-foreground">{money(bulkPreview.sample.sell)}</span>
+                        </span>
+                      ) : null}
+                    </p>
+                  ) : (
+                    <p className="mt-1 text-xs text-muted">Enter a value to preview the sale.</p>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    disabled={saving || bulkPreview.matched === 0 || !bulkValue}
+                    onClick={() => runBulkSale("apply")}
+                  >
+                    {saving ? "Saving…" : "Apply to category"}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={saving || bulkPreview.onSaleCount === 0}
+                    onClick={() => runBulkSale("clear")}
+                  >
+                    Clear sales in selection
+                  </Button>
+                </div>
+              </div>
+            </section>
+            </div>
 
             <section>
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">

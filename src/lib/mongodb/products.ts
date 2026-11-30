@@ -1,6 +1,7 @@
-import { ObjectId } from "mongodb";
+import { ObjectId, type AnyBulkWriteOperation } from "mongodb";
 import { getDb } from "@/lib/mongodb/client";
 import { normalizeAvailability } from "@/lib/product-availability";
+import { isOnSale, roundMoney } from "@/lib/pricing";
 import {
   buildSkuCore,
   nextSkuNumberForCategory,
@@ -252,4 +253,125 @@ export async function reorderProductsInDb(orderedIds: string[]): Promise<number>
   if (ops.length === 0) return 0;
   const results = await Promise.all(ops);
   return results.reduce((sum, r) => sum + r.modifiedCount, 0);
+}
+
+export type CategorySaleMode = "percent" | "amount";
+
+export interface CategorySaleScope {
+  category: string;
+  /** Colour/variety slug. Omit to include the whole category. */
+  subcategory?: string;
+}
+
+export interface CategorySaleResult {
+  matched: number;
+  updated: number;
+  skipped: number;
+  /** Only the products that were changed. */
+  products: Product[];
+}
+
+function categoryScopeFilter({ category, subcategory }: CategorySaleScope) {
+  const sub = subcategory?.trim().toLowerCase();
+  return sub ? { category, subcategory: sub } : { category };
+}
+
+/**
+ * Put every product in a category (optionally one subcategory) on sale.
+ * The list price is the existing `compareAtPrice` when already on sale, so repeating
+ * the action re-bases on the original price instead of compounding.
+ */
+export async function applyCategorySaleInDb(
+  scope: CategorySaleScope & { mode: CategorySaleMode; value: number },
+): Promise<CategorySaleResult> {
+  const db = await getDb();
+  if (!db) throw new Error("MongoDB is not configured");
+
+  const collection = db.collection<StoredProduct>(COLLECTION);
+  const docs = (await collection
+    .find(categoryScopeFilter(scope))
+    .toArray()) as StoredProductDoc[];
+
+  const now = new Date().toISOString();
+  const ops: AnyBulkWriteOperation<StoredProduct>[] = [];
+  const changedIds: ObjectId[] = [];
+
+  for (const doc of docs) {
+    const list =
+      isOnSale(doc) && typeof doc.compareAtPrice === "number" ? doc.compareAtPrice : doc.price;
+    if (!Number.isFinite(list) || list <= 0) continue;
+
+    const sell =
+      scope.mode === "percent"
+        ? roundMoney(list * (1 - scope.value / 100))
+        : roundMoney(list - scope.value);
+    if (!(sell > 0) || sell >= list) continue;
+
+    ops.push({
+      updateOne: {
+        filter: { _id: doc._id },
+        update: { $set: { price: sell, compareAtPrice: list, updatedAt: now } },
+      },
+    });
+    changedIds.push(doc._id);
+  }
+
+  if (ops.length > 0) await collection.bulkWrite(ops, { ordered: false });
+
+  const updatedDocs =
+    changedIds.length > 0
+      ? ((await collection.find({ _id: { $in: changedIds } }).toArray()) as StoredProductDoc[])
+      : [];
+
+  return {
+    matched: docs.length,
+    updated: updatedDocs.length,
+    skipped: docs.length - updatedDocs.length,
+    products: updatedDocs.map(toProduct),
+  };
+}
+
+/** Remove the sale from every on-sale product in the category (optionally one subcategory). */
+export async function clearCategorySaleInDb(
+  scope: CategorySaleScope,
+): Promise<CategorySaleResult> {
+  const db = await getDb();
+  if (!db) throw new Error("MongoDB is not configured");
+
+  const collection = db.collection<StoredProduct>(COLLECTION);
+  const docs = (await collection
+    .find(categoryScopeFilter(scope))
+    .toArray()) as StoredProductDoc[];
+
+  const now = new Date().toISOString();
+  const ops: AnyBulkWriteOperation<StoredProduct>[] = [];
+  const changedIds: ObjectId[] = [];
+
+  for (const doc of docs) {
+    if (!isOnSale(doc) || typeof doc.compareAtPrice !== "number") continue;
+    ops.push({
+      updateOne: {
+        filter: { _id: doc._id },
+        update: {
+          $set: { price: doc.compareAtPrice, updatedAt: now },
+          $unset: { compareAtPrice: "" },
+        },
+      },
+    });
+    changedIds.push(doc._id);
+  }
+
+  if (ops.length > 0) await collection.bulkWrite(ops, { ordered: false });
+
+  const updatedDocs =
+    changedIds.length > 0
+      ? ((await collection.find({ _id: { $in: changedIds } }).toArray()) as StoredProductDoc[])
+      : [];
+
+  return {
+    matched: docs.length,
+    updated: updatedDocs.length,
+    skipped: docs.length - updatedDocs.length,
+    products: updatedDocs.map(toProduct),
+  };
 }
